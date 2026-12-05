@@ -1,4 +1,6 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
 
 void main() => runApp(const NexoraApp());
 
@@ -6,6 +8,7 @@ const bg = Color(0xFF070B18);
 const panel = Color(0xFF111A30);
 const blue = Color(0xFF35C8FF);
 const violet = Color(0xFF9B72FF);
+const apiBaseUrl = String.fromEnvironment('NEXORA_API_URL', defaultValue: '');
 
 class NexoraApp extends StatelessWidget {
   const NexoraApp({super.key});
@@ -33,6 +36,7 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
   late final AnimationController pulse = AnimationController(vsync: this, duration: const Duration(seconds: 3))..repeat(reverse: true);
   final messages = <String>[];
   final input = TextEditingController();
+  bool sending = false;
   @override
   void dispose() { pulse.dispose(); input.dispose(); super.dispose(); }
 
@@ -96,10 +100,41 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
 
   Widget module(IconData icon, String title, String subtitle, Color color, VoidCallback action) => InkWell(onTap: action, borderRadius: BorderRadius.circular(20), child: Container(padding: const EdgeInsets.all(15), decoration: BoxDecoration(color: panel, borderRadius: BorderRadius.circular(20), border: Border.all(color: color.withOpacity(.22))), child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [Container(width: 39, height: 39, decoration: BoxDecoration(color: color.withOpacity(.13), borderRadius: BorderRadius.circular(12)), child: Icon(icon, color: color)), Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(title, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)), const SizedBox(height: 3), Text(subtitle, style: const TextStyle(color: Colors.white54, fontSize: 10))])])));
   
+  Future<void> sendMessage() async {
+    final prompt = input.text.trim();
+    if (prompt.isEmpty || sending) return;
+    setState(() { messages.add('You: $prompt'); sending = true; input.clear(); });
+    if (apiBaseUrl.isEmpty) {
+      setState(() { messages.add('NEXORA: Live AI server is not connected yet.'); sending = false; });
+      return;
+    }
+    try {
+      final response = await http.post(
+        Uri.parse('${apiBaseUrl.replaceAll(RegExp(r'/+$'), '')}/chat'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({'message': prompt}),
+      ).timeout(const Duration(seconds: 45));
+      final data = jsonDecode(response.body) as Map<String, dynamic>;
+      if (response.statusCode >= 200 && response.statusCode < 300) {
+        setState(() => messages.add('NEXORA: ${data['reply'] ?? 'No response received.'}'));
+      } else {
+        setState(() => messages.add('NEXORA: ${data['detail'] ?? 'The AI service is temporarily unavailable.'}'));
+      }
+    } catch (_) {
+      setState(() => messages.add('NEXORA: Could not reach the AI server. Please check your connection and try again.'));
+    } finally {
+      if (mounted) setState(() => sending = false);
+    }
+  }
+
   Widget chatPage() => Column(children: [
-    const Padding(padding: EdgeInsets.all(20), child: Row(children: [Icon(Icons.auto_awesome, color: blue), SizedBox(width: 10), Text('NEXORA AI CHAT', style: TextStyle(fontWeight: FontWeight.w900, letterSpacing: 1.5)), Spacer(), Text('PREVIEW', style: TextStyle(color: violet, fontSize: 10))])),
-    Expanded(child: messages.isEmpty ? const Center(child: Padding(padding: EdgeInsets.all(30), child: Column(mainAxisSize: MainAxisSize.min, children: [Icon(Icons.forum_outlined, size: 48, color: blue), SizedBox(height: 15), Text('What shall we explore?', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)), SizedBox(height: 7), Text('Send a message to try the interface. Live AI connection is not enabled in this demo.', textAlign: TextAlign.center, style: TextStyle(color: Colors.white54))]))) : ListView.builder(padding: const EdgeInsets.all(16), itemCount: messages.length, itemBuilder: (c, i) => Align(alignment: Alignment.centerRight, child: Container(margin: const EdgeInsets.only(bottom: 10), padding: const EdgeInsets.all(13), decoration: BoxDecoration(color: const Color(0xFF1B3155), borderRadius: BorderRadius.circular(16)), child: Text(messages[i]))))),
-    Padding(padding: const EdgeInsets.fromLTRB(14, 8, 14, 16), child: Row(children: [Expanded(child: TextField(controller: input, style: const TextStyle(color: Colors.white), decoration: InputDecoration(hintText: 'Message NEXORA...', hintStyle: const TextStyle(color: Colors.white38), filled: true, fillColor: panel, border: OutlineInputBorder(borderRadius: BorderRadius.circular(18), borderSide: BorderSide.none), contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13)))), const SizedBox(width: 8), IconButton(onPressed: () { if (input.text.trim().isNotEmpty) { setState(() { messages.add(input.text.trim()); input.clear(); }); } }, style: IconButton.styleFrom(backgroundColor: blue, foregroundColor: bg), icon: const Icon(Icons.arrow_upward_rounded))])),
+    const Padding(padding: EdgeInsets.all(20), child: Row(children: [Icon(Icons.auto_awesome, color: blue), SizedBox(width: 10), Text('NEXORA AI CHAT', style: TextStyle(fontWeight: FontWeight.w900, letterSpacing: 1.5)), Spacer(), Text('LIVE AI', style: TextStyle(color: violet, fontSize: 10))])),
+    Expanded(child: messages.isEmpty ? const Center(child: Padding(padding: EdgeInsets.all(30), child: Column(mainAxisSize: MainAxisSize.min, children: [Icon(Icons.forum_outlined, size: 48, color: blue), SizedBox(height: 15), Text('What shall we explore?', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)), SizedBox(height: 7), Text('Ask NEXORA anything. Connect the secure server to enable live answers.', textAlign: TextAlign.center, style: TextStyle(color: Colors.white54))]))) : ListView.builder(padding: const EdgeInsets.all(16), itemCount: messages.length + (sending ? 1 : 0), itemBuilder: (c, i) {
+      if (i == messages.length) return const Padding(padding: EdgeInsets.all(12), child: Row(children: [SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)), SizedBox(width: 10), Text('NEXORA is thinking...', style: TextStyle(color: Colors.white54))]));
+      final mine = messages[i].startsWith('You:');
+      return Align(alignment: mine ? Alignment.centerRight : Alignment.centerLeft, child: Container(constraints: const BoxConstraints(maxWidth: 310), margin: const EdgeInsets.only(bottom: 10), padding: const EdgeInsets.all(13), decoration: BoxDecoration(color: mine ? const Color(0xFF1B3155) : panel, borderRadius: BorderRadius.circular(16), border: Border.all(color: mine ? blue.withOpacity(.2) : violet.withOpacity(.2))), child: Text(messages[i])));
+    })),
+    Padding(padding: const EdgeInsets.fromLTRB(14, 8, 14, 16), child: Row(children: [Expanded(child: TextField(controller: input, enabled: !sending, onSubmitted: (_) => sendMessage(), style: const TextStyle(color: Colors.white), decoration: InputDecoration(hintText: 'Message NEXORA...', hintStyle: const TextStyle(color: Colors.white38), filled: true, fillColor: panel, border: OutlineInputBorder(borderRadius: BorderRadius.circular(18), borderSide: BorderSide.none), contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13)))), const SizedBox(width: 8), IconButton(onPressed: sending ? null : sendMessage, style: IconButton.styleFrom(backgroundColor: blue, foregroundColor: bg), icon: const Icon(Icons.arrow_upward_rounded))])),
   ]);
 
   Widget toolsPage() => ListView(padding: const EdgeInsets.all(20), children: [
